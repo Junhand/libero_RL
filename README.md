@@ -9,7 +9,7 @@
 | 指標 | `success_once`:固定の初期状態 50 個を 1 回ずつ動かし、一度でも成功した割合(最大 520 ステップ) |
 | 基盤 | [RLinf](https://github.com/RLinf/RLinf)(submodule `RLinf/`)+ このリポジトリのパッチ(`patches/rlinf/`) |
 
-**目次**: [結果](#結果) / [動画](#動画で見る手法の効果) / [手法の比較](#手法の比較) / [実行手順](#実行手順) / [うまくいかないとき](#うまくいかないとき) / [詳しい資料](#詳しい資料)
+**目次**: [結果](#結果) / [動画](#動画で見る手法の効果) / [手法の比較](#手法の比較) / [実行手順](#実行手順) / [うまくいかないとき](#うまくいかないとき)
 
 ## 結果
 
@@ -81,7 +81,7 @@ RL Token(シミュレータで動かしながら学習 = オンライン)
 | 学習データ | 人のテレオペ、ロールアウト | 人のテレオペ、ロールアウト(critic の学習には失敗を使わない) | オンラインで集めるロールアウト(環境と報酬) |
 | 報酬の設計 | 成否のみ(1 step −1、失敗 −300) | 不要(時間の順番が正解) | 必要(把持できたら +1) |
 | 長所 | 方策勾配が不要で、flow matching の VLA に使える。テレオペ・ロールアウト・人の介入を同じ枠組みで使える | 報酬や手作りのラベルが不要。動作の遅さも advantage に現れる。アンサンブルで過大評価を抑える(論文) | 軽量で、学習が短い |
-| 課題 | 学習が重い | 学習が重い | 報酬と、把持を判定する仕組み(シミュレータ用に調整)が必要 |
+| 課題 | 学習が重い。もたついた動作にも、成功した試行では「良い」の目印が付くことがあり、学習データに残る([RECAP の動画](#初期状態-14ベース--recap--rl-token)では、2 つ目の缶を掴むのに時間がかかる) | 学習が重い | 報酬と、把持を判定する仕組み(シミュレータ用に調整)が必要 |
 | 学習時間の合計(実測) | 約 45 時間 | 約 35 時間 | 約 14 時間 |
 | 使った GPU | RTX 6000 Ada(48GB) | RTX A5000(24GB) | RTX A5000(24GB) |
 | success_once(ベース 0.40) | 0.50 | 0.52 | **0.74** |
@@ -239,14 +239,3 @@ bash scripts/repro/4_rltoken.sh
 | `results/` | 各実験の詳しい結果と考察 |
 | `docs/` | 論文の日本語訳、手順の詳細、作業記録 |
 | `scripts/`(`repro/` 以外) | 実験で実際に使ったスクリプト(記録。パスは実験環境のもの) |
-
-## 詳しい資料
-
-| 内容 | 資料 |
-|---|---|
-| 発表スライド | [docs/RECAP_STEAM_RLToken.pptx](docs/RECAP_STEAM_RLToken.pptx) |
-| RECAP の全実験 | [results/recap_smolvla_libero10_task0.md](results/recap_smolvla_libero10_task0.md) |
-| STEAM の全実験 | [results/steam_smolvla_libero10_task0.md](results/steam_smolvla_libero10_task0.md) |
-| RL Token の全実験 | [results/rlt_libero10_task0_experiments.md](results/rlt_libero10_task0_experiments.md) |
-| π₀.₅ 版の RECAP の手順、各手順の補足 | [docs/reproduction_details.md](docs/reproduction_details.md) |
-| 論文の日本語訳 | [RECAP(π*0.6)](docs/pi06_RECAP_ja.md) / [STEAM](docs/steam_paper_ja.md) / [RL Token](docs/rlt_online_rl_ja.md) |
