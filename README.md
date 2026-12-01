@@ -1,468 +1,268 @@
-# libero_RL
+# libero_RL: 学習済みのロボット用モデルを、強化学習で改善する
 
-## RECAP（LIBERO-10 Task 0）の再現実験
+カメラ画像と指示文を見てロボットアームを動かすモデル(VLA: Vision-Language-Action モデル)を、**RECAP**・**STEAM**・**RL Token** の 3 つの手法で改善し、シミュレータ(LIBERO)で成功率を比べた実験のリポジトリ。
 
-RLinf のチュートリアル [RECAP](https://rlinf.readthedocs.io/en/latest/rst_source/examples/embodied/recap.html) を再現する手順。
-few-shot の π₀.₅ が集めたデータ（成功率 48.8%）から、オフラインで方策を改善する。ドキュメントでは成功率が 66.5% になると報告されている。
+| 項目 | 内容 |
+|---|---|
+| タスク | LIBERO-10 の Task 0:「put both the alphabet soup and the tomato sauce in the basket」(アルファベットスープの缶とトマトソースの、**両方**をカゴに入れる) |
+| 改善するモデル | smolVLA([`lerobot/smolvla_libero`](https://huggingface.co/lerobot/smolvla_libero)、約 0.5B パラメータ) |
+| 指標 | `success_once`:固定の初期状態 50 個を 1 回ずつ動かし、一度でも成功した割合(最大 520 ステップ) |
+| 基盤 | [RLinf](https://github.com/RLinf/RLinf)(submodule `RLinf/`)+ このリポジトリのパッチ(`patches/rlinf/`) |
+
+**目次**: [結果](#結果) / [動画](#動画で見る手法の効果) / [手法の比較](#手法の比較) / [実行手順](#実行手順) / [うまくいかないとき](#うまくいかないとき) / [詳しい資料](#詳しい資料)
+
+## 結果
+
+| モデル | 手法 | 成功率 | ベース比 |
+|---|---|---:|---:|
+| π₀.₅ | SFT(few-shot) | 48.8% | — |
+| π₀.₅ | RECAP(1 iteration) | 66.5% | +17.7 pt |
+| smolVLA | ベース(追加の学習なし) | 40.0% | — |
+| smolVLA | RECAP(最良) | 50.0% | +10.0 pt |
+| smolVLA | STEAM(最良) | 52.0% | +12.0 pt |
+| smolVLA | **RL Token(最良)** | **74.0%** | **+34.0 pt** |
+
+- π₀.₅ の 2 行は [RLinf のチュートリアル](https://rlinf.readthedocs.io/en/latest/rst_source/examples/embodied/recap.html)の記載値(このリポジトリでは再現していない)。
+- smolVLA は、各 50 エピソード。RECAP・STEAM は計算コストが大きいため、方策の学習は途中の checkpoint(目標 30,000 step に対し、2,000 step 前後)。
+- **計算資源が少ない条件では、smolVLA では RL Token が最良**(40% → 74%)。
+
+**数値を読むときの注意**
+
+- 50 エピソードの標準誤差は約 7 pt。**RECAP の 50%、STEAM の 52% は、ベース 40% との差が統計的に有意ではない**。いずれも、複数の条件のうちの最良値。
+- RECAP の 50% と STEAM の 52% は、評価時に条件プロンプト `Advantage: positive` を**付けずに**測った値(付けた場合は、RECAP 48%、STEAM の条件付き SFT のモデルは 42%)。STEAM の 52% のモデルは、最後の 450 step を positive のフレームだけで学習した。
+- RL Token の 74% は、評価シードを変えた 3 回(74 / 70 / 70%、平均 71%)の最良値。同じコード経路で測ったベースは 46%(評価シード 5 つの平均は 43%)。1 回の学習の結果。
+
+## 動画で見る手法の効果
+
+指示文は全手法で共通(Task 0)。各 GIF は 4 倍速(元は約 52 秒)。GIF の下のリンクが元の動画。それぞれ 1 例で、改善の証拠は上の成功率の方を見る。
+
+### 初期状態 14:ベース / RECAP / RL Token
+
+| ベース(smolVLA) | RECAP | RL Token |
+|:---:|:---:|:---:|
+| <img src="docs/media/init14_base.gif" width="256" alt="ベース: 初期状態14で失敗"> | <img src="docs/media/init14_recap.gif" width="256" alt="RECAP: 初期状態14で成功"> | <img src="docs/media/init14_rlt.gif" width="256" alt="RL Token: 初期状態14で成功"> |
+| ❌ **失敗**:1 つ目は運ぶが、2 つ目をカゴに入れられない | ✅ **成功**:2 つともカゴに入る | ✅ **成功**:2 つともカゴに入る |
+| success_once 0.40 | success_once 0.50(条件プロンプトなし) | success_once 0.74 |
+| [MP4](scripts/assets/video_init14_base.mp4) | [MP4](scripts/assets/video_init14_recap.mp4) | [MP4](scripts/assets/video_init14_rlt.mp4) |
+
+### 初期状態 8:ベース / STEAM
+
+| ベース(smolVLA) | STEAM |
+|:---:|:---:|
+| <img src="docs/media/init8_base.gif" width="256" alt="ベース: 初期状態8で失敗"> | <img src="docs/media/init8_steam.gif" width="256" alt="STEAM: 初期状態8で成功"> |
+| ❌ **失敗**:缶がカゴの外のテーブルに残る | ✅ **成功**:缶がカゴの中に入る |
+| success_once 0.40 | success_once 0.52(条件プロンプトなし) |
+| [MP4](scripts/assets/video_init8_base.mp4) | [MP4](scripts/assets/video_init8_steam.mp4) |
+
+## 手法の比較
+
+### ひとことで言うと
+
+- **RECAP**:「あとどれくらいで成功か」を予想するモデル(価値関数)を作り、成功に近づいた場面に「良い」の目印を付けて、VLA を学習し直す。
+- **STEAM**:お手本の動画から「2 枚の画像が何ステップ離れているか」を当てるモデルを作り、前に進んだ場面に「良い」の目印を付けて、VLA を学習し直す。
+- **RL Token**:VLA は変えずに、VLA の行動案を少し直す小さなネットワークを、シミュレータで試行錯誤させて学習する。
 
 ```
-Step 1 return 計算 → Step 2 価値モデル学習 → Step 3 アドバンテージ計算 → Step 4 CFG 学習 → 評価
+RECAP / STEAM(集めたデータだけで学習 = オフライン)
+  ロールアウト収集 → 評価役のモデル(critic)を学習 → 各場面に良し悪し(advantage)を付ける → VLA を学習 → 評価
+
+RL Token(シミュレータで動かしながら学習 = オンライン)
+  ロールアウト収集 → VLA の内部情報を 1 本のベクトル(RL token)に圧縮 → 小さな actor-critic を強化学習 → 評価
 ```
 
-[RLinf](https://github.com/RLinf/RLinf) は submodule として `RLinf/` に置いてある。
+### 比較表
 
-### 0. 前提
-
-- Linux + NVIDIA GPU（CUDA）。評価では MuJoCo を EGL で描画する。
-- ディスク: データセットに約 87GB。
-
-```bash
-git submodule update --init --recursive
-```
-
-以降は、このリポジトリのルートで次の変数を設定してから作業する。
-
-```bash
-export ROOT=$(pwd)
-export DATA=$ROOT/data/RECAP-Libero10-Task0-48succ-Data
-export MODELS=$ROOT/models
-export SFT=$DATA/libero10_task0_sft
-export ROLLOUT=$DATA/libero10_task0_train
-export EVAL=$DATA/libero10_task0_eval
-```
-
-### 1. 環境構築
-
-`RLinf/` で、次のどちらかを使う。
-
-**Docker（推奨）**
-
-```bash
-cd $ROOT
-docker run -it --rm --gpus all --shm-size 20g --network host --name rlinf \
-  -v $ROOT:$ROOT -w $ROOT/RLinf \
-  rlinf/rlinf:agentic-rlinf0.4-maniskill_libero
-source switch_env openpi
-```
-
-コンテナ内でも、「0. 前提」の環境変数を設定し直す。
-
-**UV**
-
-```bash
-cd $ROOT/RLinf
-bash requirements/install.sh embodied --model openpi --env maniskill_libero
-source .venv/bin/activate
-```
-
-### 2. データセット
-
-[RLinf/RECAP-Libero10-Task0-48succ-Data](https://huggingface.co/datasets/RLinf/RECAP-Libero10-Task0-48succ-Data)（LeRobot v2 形式）を取得する。
-Step 1 と Step 3 はデータセットの `meta/` に結果を書き込むので、HF のキャッシュではなく `--local-dir` で実体を置く。
-
-```bash
-hf download RLinf/RECAP-Libero10-Task0-48succ-Data --repo-type dataset --local-dir $DATA
-```
-
-| サブセット | 種類 | 中身 | 使う Step |
+| | RECAP | STEAM | RL Token |
 |---|---|---|---|
-| `libero10_task0_sft` | `sft` | 人間デモ（LIBERO-10 の 10 タスク × 3 本、すべて成功）、20fps | 1〜4 |
-| `libero10_task0_train` | `rollout` | few-shot π₀.₅ が Task 0 で集めた 4,096 本（成功率 48.8%）、10fps | 1〜4 |
-| `libero10_task0_eval` | `rollout` | 同じ方策で別に集めた 64 本（成功率 42.2%） | 1, 2（価値モデルの過学習を監視） |
+| 強化学習が作用する場所 | 方策の学習目標(advantage 条件付き SFT) | 方策の学習目標(RECAP と同じ条件付き SFT) | 行動の洗練(凍結した VLA の出力を修正) |
+| 更新するもの | VLA 全体 | VLA 全体 | 小さな actor-critic(actor は約 5 MB)。VLA は凍結 |
+| critic | 価値関数(return を予測) | 時間オフセットの予測器(論文はアンサンブル。本実験は 1 つ) | Q 関数(行動の価値を予測) |
+| 学習の形 | オフライン | オフライン | オンライン |
+| 学習データ | 人のテレオペ、ロールアウト | 人のテレオペ、ロールアウト(critic の学習には失敗を使わない) | オンラインで集めるロールアウト(環境と報酬) |
+| 報酬の設計 | 成否のみ(1 step −1、失敗 −300) | 不要(時間の順番が正解) | 必要(把持できたら +1) |
+| 長所 | 方策勾配が不要で、flow matching の VLA に使える。テレオペ・ロールアウト・人の介入を同じ枠組みで使える | 報酬や手作りのラベルが不要。動作の遅さも advantage に現れる。アンサンブルで過大評価を抑える(論文) | 軽量で、学習が短い |
+| 課題 | 学習が重い | 学習が重い | 報酬と、把持を判定する仕組み(シミュレータ用に調整)が必要 |
+| 学習時間の合計(実測) | 約 45 時間 | 約 35 時間 | 約 14 時間 |
+| 使った GPU | RTX 6000 Ada(48GB) | RTX A5000(24GB) | RTX A5000(24GB) |
+| success_once(ベース 0.40) | 0.50 | 0.52 | **0.74** |
 
-Task 0 は "put both the alphabet soup and the tomato sauce in the basket"（LIBERO 公式のスイート順で 0 番）。
+### 学習コストの内訳
 
-### 3. モデル
+| 手法 | 段階 | 学習ステップ数 | バッチ | 所要時間 | GPU |
+|---|---|---|---:|---|---|
+| RECAP | critic(価値モデル) | 4,000 step | 256 | 20.6 時間 | RTX 6000 Ada |
+| RECAP | advantage 計算 | 62.3 万サンプル(推論) | — | 4.2 時間 | RTX 6000 Ada |
+| RECAP | 方策(SFT) | 2,000 step | 256 | 20.3 時間 | RTX 6000 Ada |
+| STEAM | critic | 2,000 step | 64 | 8.3 時間 | RTX A5000 |
+| STEAM | advantage 計算 | 62.3 万サンプル(推論) | — | 約 9.8 時間 | RTX A5000 |
+| STEAM | 方策(SFT) | 1,450 step | 256 | 16.5 時間 | RTX A5000 |
+| RL Token | RL token の学習 | 6,000 step | 64 | 約 25 分 | RTX A5000 |
+| RL Token | 1・2 つ目の把持の actor | 750 エポック | 512 | 約 8.2 時間 | RTX A5000 |
+| RL Token | 2 つ目専用の actor | 400 エポック | 512 | 約 5.5 時間 | RTX A5000 |
 
-| モデル | 用途 |
+ロールアウトの収集(約 20 時間)と、RL Token の特徴量の抽出(約 4 時間)は、上の時間に含まない。
+
+## 実行手順
+
+リポジトリのルートで、下のコマンドを順に実行する。手法は、共通の準備(手順 0・1)のあと、どれか 1 つだけでも実行できる。
+
+```bash
+git clone <このリポジトリの URL> libero_RL && cd libero_RL
+
+bash scripts/repro/0_setup.sh      # 手順 0: 環境構築とモデルの取得
+bash scripts/repro/1_data.sh       # 手順 1: ベースの評価と、ロールアウトの収集(共通)
+bash scripts/repro/2_recap.sh      # RECAP:    学習 → 評価
+bash scripts/repro/3_steam.sh      # STEAM:    学習 → 評価
+bash scripts/repro/4_rltoken.sh    # RL Token: 学習 → 評価
+```
+
+> **このスクリプトの検証状況(重要)**: `scripts/repro/` は、実験で使ったコマンドと設定を、あとからまとめ直したもの。確認したのは、パッチが RLinf に適用できること、各コマンドの引数が実際の設定ファイルで読み込めること(GPU を使わない空実行)、一部のデータ処理までで、**GPU 上で最初から最後まで通して実行した確認はまだ**。途中で失敗した場合は、そのステップだけを直して再実行する。成功率も、上の表と一致するとは限らない([実験との違い](#実験との違い))。
+
+### 必要なもの
+
+| 項目 | 内容 |
 |---|---|
-| SigLIP2-so400m | Step 2・3 の価値モデル（画像エンコーダ） |
-| Gemma3-270M | Step 2・3 の価値モデル（言語モデル、トークナイザ） |
-| π₀.₅ base（PyTorch 形式） | Step 4 の方策 |
+| OS / GPU | Linux + NVIDIA GPU。RECAP は 48GB を推奨(24GB では micro batch を下げる)。STEAM、RL Token は 24GB |
+| メモリ | 25GB 以上 |
+| ディスク | 全手法で約 600GB(収集データ約 240GB、RL Token の特徴量約 100GB、checkpoint、モデル、仮想環境) |
+| ツール | `git`、[`uv`](https://docs.astral.sh/uv/)、[`pixi`](https://pixi.sh) |
+| システムのライブラリ | 描画に `libegl1`、`libopengl0`(例: `sudo apt-get install -y libegl1 libopengl0`) |
+| Hugging Face | [`google/gemma-3-270m`](https://huggingface.co/google/gemma-3-270m) の利用規約に同意し、`pixi run hf auth login` |
+
+どのスクリプトも、`bash scripts/repro/<名前>.sh <ステップ名>` で 1 ステップずつ実行できる(引数なしは全ステップ)。長時間かかるので、`tmux` や `nohup` の中で実行する。
 
 ```bash
-hf download google/siglip2-so400m-patch14-224 --local-dir $MODELS/siglip2-so400m-patch14-224
-hf download google/gemma-3-270m --local-dir $MODELS/gemma-3-270m   # ライセンスへの同意と hf auth login が必要
+nohup bash scripts/repro/2_recap.sh > recap.log 2>&1 &
 ```
 
-**π₀.₅ base を PyTorch 形式に変換する**
-
-[openpi](https://github.com/Physical-Intelligence/openpi) の変換スクリプトを使う。JAX 版の重みは `gs://openpi-assets/checkpoints/pi05_base` から自動で取得される。
+### 手順 0: 環境構築とモデルの取得
 
 ```bash
-git clone --recurse-submodules https://github.com/Physical-Intelligence/openpi.git $MODELS/openpi
-cd $MODELS/openpi
-GIT_LFS_SKIP_SMUDGE=1 uv sync
-uv run examples/convert_jax_model_to_pytorch.py \
-  --checkpoint_dir gs://openpi-assets/checkpoints/pi05_base \
-  --config_name pi05_libero \
-  --output_path $MODELS/pi05_base_pytorch
+bash scripts/repro/0_setup.sh
+bash scripts/repro/0_setup.sh check   # 任意: GPU、描画、ライブラリの事前チェック
 ```
 
-RLinf は norm stats を `<model_path>/physical-intelligence/libero/norm_stats.json` から読むので、openpi 公開の LIBERO 用 norm stats を置く。
-
-```bash
-mkdir -p $MODELS/pi05_base_pytorch/physical-intelligence/libero
-curl -fL https://storage.googleapis.com/openpi-assets/checkpoints/pi05_libero/assets/physical-intelligence/libero/norm_stats.json \
-  -o $MODELS/pi05_base_pytorch/physical-intelligence/libero/norm_stats.json
-```
-
-### 4. パイプライン
-
-以下はすべて `$ROOT/RLinf` で実行する。
-設定ファイル（`examples/offline_rl/config/*.yaml`）のパスは、submodule を編集せずに済むよう Hydra のコマンドライン引数で上書きする。
-
-ステップ間はタグで結果を受け渡す。
-
-- Step 1 の `data.tag`、Step 2 の `data.tag`、Step 3 の `advantage.returns_tag` → `fail300`
-- Step 3 の `advantage.tag`、Step 4 の `data.advantage_tag` → `fail300_N10_q30`
-
-```bash
-cd $ROOT/RLinf
-export RETURNS_TAG=fail300
-export ADV_TAG=fail300_N10_q30
-```
-
-#### Step 1: return の計算
-
-割引なし（γ=1）で、1 ステップごとに報酬 −1、失敗した終端に −300 を与えて return を計算する。
-Step 2 の評価でも return を使うので、eval データにも計算しておく。
-結果は各データセットの `meta/returns_fail300.parquet` に書かれる。
-
-```bash
-bash examples/offline_rl/advantage_labeling/recap/process/run_compute_returns.sh recap_compute_returns \
-  "data.train_data_paths=[{dataset_path:$SFT,type:sft},{dataset_path:$ROLLOUT,type:rollout},{dataset_path:$EVAL,type:rollout}]" \
-  data.gamma=1.0 data.failure_reward=-300.0 data.tag=$RETURNS_TAG
-```
-
-確認:
-
-```bash
-python -c "import json; print(json.load(open('$ROLLOUT/meta/stats.json'))['return'])"
-```
-
-#### Step 2: 価値モデルの学習
-
-SigLIP2 + Gemma3 + Critic Expert からなる価値モデルに、正規化した return（[-1, 0]、201 ビン）を予測させる。
-
-```bash
-bash examples/offline_rl/advantage_labeling/recap/run_value_sft.sh recap_value_model_sft \
-  "data.train_data_paths=[{dataset_path:$SFT,type:sft,weight:1.0,robot_type:libero,model_type:pi05},{dataset_path:$ROLLOUT,type:rollout,weight:1.0,robot_type:libero,model_type:pi05}]" \
-  "data.eval_data_paths=[{dataset_path:$EVAL,max_samples:10000,robot_type:libero,model_type:pi05}]" \
-  data.tag=$RETURNS_TAG \
-  actor.model.siglip_path=$MODELS/siglip2-so400m-patch14-224 \
-  actor.model.gemma3_path=$MODELS/gemma-3-270m \
-  actor.model.tokenizer_path=$MODELS/gemma-3-270m
-```
-
-- 見るべき指標は TensorBoard の `eval/spearman_correlation`（予測と実際の return の順位相関）。
-- チェックポイントは `logs/value_sft/recap_value_model_sft-<timestamp>/value_sft/checkpoints/global_step_<N>/actor/model_state_dict` に保存される。既定では 8,000 ステップ学習し、3,000 ステップごとに保存する。
-
-```bash
-export VALUE_CKPT=$ROOT/RLinf/logs/value_sft/recap_value_model_sft-<timestamp>/value_sft/checkpoints/global_step_<N>/actor/model_state_dict
-```
-
-#### Step 3: アドバンテージの計算
-
-10 ステップ先読みのアドバンテージ `A_t = normalize(r_{t:t+10}) + V(o_{t+10}) − V(o_t)` を計算し、上位 30% を正（`advantage=True`）とラベル付けする。
-結果は各データセットの `meta/advantages_fail300_N10_q30.parquet` に書かれる。GPU が複数あれば torchrun で並列に推論する。
-
-```bash
-bash examples/offline_rl/advantage_labeling/recap/process/run_compute_advantages.sh recap_compute_advantages \
-  "data.train_data_paths=[{dataset_path:$SFT,robot_type:libero,type:sft,weight:1.0},{dataset_path:$ROLLOUT,robot_type:libero,type:rollout,weight:1.0}]" \
-  data.advantage_lookahead_step=10 data.gamma=1.0 \
-  advantage.value_checkpoint=$VALUE_CKPT \
-  advantage.positive_quantile=0.3 \
-  advantage.returns_tag=$RETURNS_TAG advantage.tag=$ADV_TAG \
-  advantage.model.siglip_path=$MODELS/siglip2-so400m-patch14-224 \
-  advantage.model.gemma3_path=$MODELS/gemma-3-270m \
-  advantage.model.tokenizer_path=$MODELS/gemma-3-270m
-```
-
-GPU 数は `--nproc N` で指定する（既定は `nvidia-smi` で見えている数）。
-
-#### Step 4: CFG 学習
-
-π₀.₅ base を、アドバンテージのラベルを条件にした classifier-free guidance で学習する。
-
-```bash
-bash examples/offline_rl/policy_optimization/cfg_rl/run_cfg_rl.sh cfg_rl_openpi \
-  "data.train_data_paths=[{dataset_path:$SFT,type:sft,weight:1.0},{dataset_path:$ROLLOUT,type:rollout,weight:1.0}]" \
-  data.advantage_tag=$ADV_TAG \
-  actor.model.model_path=$MODELS/pi05_base_pytorch
-```
-
-主な設定は `positive_only_conditional: true`、`unconditional_prob: 0.1`、`cfgrl_guidance_scale: 1.0`、lr 1e-5（cosine）、30,000 ステップ、global batch 512。
-チェックポイントは `logs/cfg_rl/cfg_rl_openpi-<timestamp>/cfg_sft/checkpoints/global_step_<N>/` に 3,000 ステップごとに保存される。
-
-### 5. 評価（LIBERO シミュレータ）
-
-学習した方策を LIBERO-10 の Task 0 で、固定の初期状態 50 個から 1 回ずつ動かし、成功率 `eval/success_once` を測る。
-
-> RLinf には RECAP 専用の評価手順がない。以下は、汎用の評価設定（`evaluations/libero/libero_10_openpi_pi05_eval.yaml`）で CFG モデル（`model_type: cfg_model`）を読み込むように組み立てたもので、まだ動かして確認していない。
-
-CFG モデルの読み込み処理（`rlinf/models/embodiment/openpi_cfg`）は、`model_path` 配下の `actor/model_state_dict/full_weights.pt` と `physical-intelligence/libero/norm_stats.json` を読む。そのため、先に norm stats をチェックポイントにコピーしておく。
-
-```bash
-export POLICY_CKPT=$ROOT/RLinf/logs/cfg_rl/cfg_rl_openpi-<timestamp>/cfg_sft/checkpoints/global_step_<N>
-mkdir -p $POLICY_CKPT/physical-intelligence/libero
-cp $MODELS/pi05_base_pytorch/physical-intelligence/libero/norm_stats.json $POLICY_CKPT/physical-intelligence/libero/
-
-bash evaluations/run_eval.sh libero libero_10_openpi_pi05_eval \
-  rollout.model.model_type=cfg_model \
-  rollout.model.model_path=$POLICY_CKPT \
-  +rollout.model.openpi.cfgrl_guidance_scale=1.0 \
-  +env.eval.task_id_filter=[0] \
-  env.eval.total_num_envs=50
-```
-
-- `task_id_filter=[0]` を指定すると、Task 0 の初期状態 50 個を 1 周したところで評価が終わる。`total_num_envs=50` で、その 50 個を並列に回す。
-- 結果はターミナルに出る `eval/success_once`（目標は 66.5%）で確認する。ログは `logs/<timestamp>-libero_10_openpi_pi05_eval/eval_embodiment.log`、動画はその配下の `video/eval/` に保存される。
-- GPU メモリが足りない場合は `env.eval.total_num_envs` を減らし、`max_steps_per_rollout_epoch` を `max_episode_steps`（520）の N 倍にして、50 個すべてを回るようにする。`max_steps_per_rollout_epoch` は 5 の倍数にする。
-- EGL が使えないホストでは `export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa` を設定する。
-
-ベースラインの 48.8% は `libero10_task0_train` の成功率（1,999/4,096）と一致しており、few-shot π₀.₅ のチェックポイントは公開されていない。
-
-## RECAP を smolVLA（lerobot/smolvla_libero）で行う
-
-π₀.₅ 版と同じ 4 ステップの構成を、方策・価値モデル・学習データのすべてを smolVLA [lerobot/smolvla_libero](https://huggingface.co/lerobot/smolvla_libero) で行う。RECAP のアドバンテージは「データを集めた方策自身の、ふだんの行動からの改善度」なので、Step 1〜3 で使う rollout（train・eval とも）は smolVLA 自身で集め直す。π₀.₅ 版の `libero10_task0_train` / `libero10_task0_eval`（few-shot π₀.₅ が集めたデータ）はそのままでは使えない。学習と評価は RLinf で実行する。
-
-方策には [lerobot/smolvla_libero_plus](https://huggingface.co/lerobot/smolvla_libero_plus) ではなく `lerobot/smolvla_libero` を使う。どちらも同じ入出力仕様（state 6 次元、カメラ 3 枚、action 7 次元）で RLinf の SmolVLA アダプタからそのまま読めるが、LIBERO-10 Task 0 でのベースライン成功率を実測したところ `smolvla_libero_plus` は 0.96（48/50）と高すぎて RECAP のアドバンテージ（成功/失敗の差）がほとんど出ないため、`smolvla_libero`（0.40、20/50）の方を採用した。詳細は「4. ベースライン評価」を参照。
-
-```
-ベースライン評価 → rollout 収集（train・eval）→ Step 1 return 計算 → Step 2 価値モデル学習
-  → Step 3 アドバンテージ計算 → Step 4 アドバンテージ条件付き SFT → 評価
-```
-
-RLinf は SmolVLA に対応していないので、`patches/rlinf/smolvla-recap.patch` で RLinf に SmolVLA のサポートを追加する。パッチは RLinf のコミット `d1bf37cd` に対して作成した。
-
-| パッチで追加・変更するもの | 内容 |
+| ステップ | 内容 |
 |---|---|
-| `rlinf/models/embodiment/smolvla/` | LeRobot の `SmolVLAPolicy` を包むアダプタ（評価の推論と SFT の損失） |
-| `rlinf/data/datasets/recap/smolvla_cfg.py` | アドバンテージ条件付き SFT のデータローダ |
-| `rlinf/config.py` ほか 3 ファイル | モデル種別 `smolvla` の登録、SFT ワーカーと rollout ワーカーへの分岐追加 |
-| `examples/embodiment/config/model/smolvla.yaml` | モデル設定 |
-| `examples/sft/config/libero10_task0_recap_smolvla.yaml` | Step 4 の学習設定 |
-| `evaluations/libero/libero_10_smolvla_eval.yaml` | LIBERO-10 の評価設定 |
-| `evaluations/libero/libero_10_smolvla_collect.yaml` | Task 0 の rollout 収集設定 |
-| `rlinf/data/storage/lerobot/writer.py` | 収集データの書き出しが LeRobot 0.4 以降（v3.0）でも完結するよう修正（3 行差分） |
+| `rlinf` | submodule の取得と、パッチの適用(`patches/apply_rlinf_patches.sh`) |
+| `venvs` | `RLinf/.venv`(critic 用)、`RLinf/.venv-smolvla`(方策の学習・評価用)、pixi 環境(データ変換用) |
+| `models` | smolVLA、SmolVLM2、SigLIP、Gemma の取得と、人のデモ(Task 0 の 3 本)の作成 |
 
-`patches/rlinf/smolvla-collect-eval-pool.patch`（`rlinf/envs/sim/libero/libero_env.py`、`rlinf/workers/env/env_worker.py`、`rlinf/envs/wrappers/collect_episode.py`）は、rollout 収集（`env.eval.data_collection`）を複数 `rollout_epoch` にわたって回すと踏む、RLinf 本体（SmolVLA 固有ではない）の 4 つのバグを直す。
+### 手順 1: ベースの評価と、ロールアウトの収集(約 20 時間以上)
 
-1. eval モードの固定初期状態プールは、`auto_reset` 有効時は最初の `rollout_epoch` でしか再生成されない。使い切ると内部的に -1 を返し続け、次の `env.step()` が robosuite の `executing action in terminated episode` で落ちる。→ 使い切ったら折り返す。
-2. 同じ固定状態を 2 周目以降に訪れると、eval 側の重複カウント防止ロジックが `terminated`/`truncated` を強制的に `False` にマスクする（`success_once` の二重カウントを防ぐため）。副作用として `CollectEpisode` がそのエピソードの終端を検知できず、1 周目のぶんしか書き出されない。→ `data_collection.enabled` のときはこのマスクを適用しない。
-3. `CollectEpisode` はエピソードの書き込みをバックグラウンドの単一スレッドにキューイングするが、`EnvWorker.evaluate()` は実行終了時に一度も `env.close()`（キュー完了待ち + データセット finalize）を呼んでいなかった。書き込み（1 件 5〜8 秒）が生成に追いつかずキューが溜まり、Ray のワーカープロセスが終了する瞬間に未処理分がまるごと消えていた。→ `evaluate()` の最後で `close()` を呼ぶよう追加。
-4. `CollectEpisode` は `finalize_interval`（既定 100 件）ごとに `writer.finalize()` を定期実行してチェックポイントを取るが、これがちょうど収集の最後のエピソードと重なると、以降の書き込みがないため新しいシャードへローテーションされない。その状態で 3 の `close()` が同じ writer にもう一度 `finalize()` を呼び、`Dataset not created. Call create() first.` で落ちる。→ 既に finalize 済み（`writer.dataset is None`）なら `close()` 側では呼び直さない。
-
-**CFG 学習を SFT で置き換える理由**: RLinf の CFG モデルは、正のアドバンテージのサンプルを `"{task}\nAdvantage: positive"` というプロンプトで条件付けし（確率 0.1 で条件を外す）、負のサンプルは常に `"{task}"` で学習する。推論時の `cfgrl_guidance_scale=1.0` では条件付きの予測だけを使う。このため、同じプロンプト規則でタスク文を書き換えた SFT と、`Advantage: positive` を付けたプロンプトでの推論で同じことができる。条件を外す確率 0.1 は、RLinf と同じくサンプルを読むたびに引き直す。
-
-### 0. 前提
-
-- π₀.₅ 版の「0. 前提」を済ませ、環境変数 `ROOT` を設定しておく（データセットは自分で収集するので、π₀.₅ 版の「2. データセット」は不要）。
-- [pixi](https://pixi.sh)（データ変換に使う）。
-- ディスク: sft（人間デモ）だけ π₀.₅ 版のデータセットから取得する。rollout（train 約 4,096 本、eval 約 64 本）は収集したぶんだけ増える。目安として、libero10_task0_train は 1.4GB/64 episodes なので、4,096 episodes で約 90GB。
+学習していない smolVLA を動かして、成功と失敗が混ざったデータ(ロールアウト)を集める。
 
 ```bash
-export DATA=$ROOT/data/smolvla_recap
-export MODELS=$ROOT/models
-export SFT=$DATA/libero10_task0_sft
-export ROLLOUT=$DATA/libero10_task0_train
-export EVAL=$DATA/libero10_task0_eval
-hf download RLinf/RECAP-Libero10-Task0-48succ-Data --repo-type dataset \
-  --include "libero10_task0_sft/*" --local-dir $DATA
+bash scripts/repro/1_data.sh baseline   # ベースの成功率(目安 0.40)
+bash scripts/repro/1_data.sh collect    # 収集: 評価用 1 回 + 学習用 12 回(1 回 約 360〜400 エピソード、1.5〜2 時間)
+bash scripts/repro/1_data.sh convert    # LeRobot v2.1(動画)に変換して結合
 ```
 
-### 1. パッチの適用
+| できるデータ(`data/smolvla_recap/`) | 中身 |
+|---|---|
+| `libero10_task0_sft_target3` | 人のテレオペ 3 本(836 フレーム) |
+| `libero10_task0_train` | 学習用ロールアウト(実験では 4,122 本、成功 41%) |
+| `libero10_task0_train_adv` | そのうち最初の 4 回分(約 1,460 本)。advantage を付けて方策の学習に使う |
+| `libero10_task0_eval` | critic の確認用ロールアウト(64 本) |
+
+収集の量は環境変数で変えられる(例: 動作確認なら `ROUNDS=1 ADV_ROUNDS=1 EPOCHS=5`)。収集が途中で落ちた場合は、`collected_v2/repro/<回>` を別の場所に移して、同じコマンドを再実行する。
+
+### RECAP
 
 ```bash
-cd $ROOT
-bash patches/apply_rlinf_patches.sh            # 適用（適用済みならスキップ）
-bash patches/apply_rlinf_patches.sh --revert   # 元に戻す
+bash scripts/repro/2_recap.sh           # 下の全ステップ
 ```
 
-### 2. 環境構築
-
-用途ごとに 3 つの環境を使う。
-
-| 環境 | 用途 | 作り方 |
+| ステップ | 内容 | 目安 |
 |---|---|---|
-| RLinf openpi 環境 | Step 1〜3（価値モデル） | π₀.₅ 版の「1. 環境構築」と同じ（`--model openpi --env libero` で十分） |
-| RLinf SmolVLA 環境 | Step 4 の学習と評価、および v2.1→v3.0 変換 | 下記 |
-| pixi `lerobot-v21` | 収集データの統合・v2.0→v2.1 変換 | `pixi install -e lerobot-v21` |
+| `returns` | 各フレームの return(1 step ごとに −1、失敗の終端に −300)を計算 | 短時間 |
+| `critic` | 価値モデル(SigLIP2 + Gemma3-270M)を 4,000 step 学習 | 約 21 時間 |
+| `advantage` | `A = 10 step 分の報酬 + V(10 step 先) − V(現在)` の上位 30% を positive にする(人のデモは全て positive) | 約 4 時間 |
+| `v30` | 学習用データを LeRobot v3.0 に変換 | 短時間 |
+| `train` | positive のフレームに `Advantage: positive` を付けて VLA を学習(1,000 step は人のデモ:ロールアウト = 50:50、続けて 1,000 step は全フレーム均等) | 約 20 時間 |
+| `eval` | 条件プロンプトなし・ありの両方で評価 | 各 約 20 分 |
 
-RLinf SmolVLA 環境は、LeRobot 0.6 系と LIBERO が入る pi0_fast 用の環境に、SmolVLA の追加依存を入れて作る。pi0_fast は Python 3.12 が必須（`--python` を省略すると既定の 3.11 系になり `lerobot[pi]` の解決に失敗する）。
+48GB より小さい GPU では `MB_CRITIC=4 MB_POLICY=8` のように下げる。
 
-```bash
-cd $ROOT/RLinf
-bash requirements/install.sh embodied --model pi0_fast --env libero --venv .venv-smolvla --python 3.12.11
-source .venv-smolvla/bin/activate
-uv pip install 'num2words>=0.5.14,<0.6.0'
-```
-
-- `uv`（システムのもの）が `cu130` などの新しい CUDA バックエンドを知らないバージョンだと、torch のインストール中に `invalid value 'cu130' for '--torch-backend'` で失敗する。その場合は `curl -LsSf https://astral.sh/uv/install.sh | sh` で新しい `uv` を `~/.local/bin` に入れ、`PATH` の先頭に置いて再実行する。
-- LIBERO パッケージ（`libero.libero`）は初回 import 時にデータセット保存先をターミナルで対話的に尋ねる。非対話実行だと `EOFError` で `install.sh` の LIBERO アセット取得（`download_hf_libero_assets`）が失敗するので、先に設定ファイルを置いて無効化しておく。
-
-  ```bash
-  mkdir -p ~/.libero
-  cat > ~/.libero/config.yaml <<'EOF'
-  benchmark_root: /path/to/site-packages/libero/libero
-  bddl_files: /path/to/site-packages/libero/libero/bddl_files
-  init_states: /path/to/site-packages/libero/libero/init_files
-  datasets: /path/to/site-packages/libero/libero/../datasets
-  assets: /path/to/site-packages/libero/libero/assets
-  EOF
-  ```
-
-  （`/path/to/site-packages` は `.venv-smolvla/lib/python3.12/site-packages` に置き換える。`install.sh` は最後に `reset_libero_config` でこのファイルを実際のインストール先に上書きするので、パスが多少ずれていても構わない。）
-
-### 3. モデル
+### STEAM
 
 ```bash
-hf download lerobot/smolvla_libero --local-dir $MODELS/smolvla_libero
+bash scripts/repro/3_steam.sh
 ```
 
-SmolVLA は初回に `HuggingFaceTB/SmolVLM2-500M-Video-Instruct` の設定とトークナイザを Hub から取得する。オフラインで使う場合は取得しておき、`rollout.model.smolvla.vlm_model_name`（学習では `actor.model.smolvla.vlm_model_name`）にそのパスを指定する。
+| ステップ | 内容 | 目安 |
+|---|---|---|
+| `critic` | 成功したデータだけで、2 フレームの時間差(32 ステップ先まで、32 区分)を当てる critic を 2,000 step 学習 | 約 8 時間 |
+| `advantage` | 各フレームと 32 step 先のペアを採点。ロールアウトの上位 30%、デモの上位 80% を positive。エピソード終端の偏りを補正(`steam_endfix.py`) | 約 10 時間 |
+| `v30` | LeRobot v3.0 に変換(RECAP で作成済みなら飛ばす) | 短時間 |
+| `train` | 条件付き SFT 1,000 step → positive のフレームだけで 450 step | 約 17 時間 |
+| `eval` | 条件プロンプトなしで評価 | 約 20 分 |
 
-### 4. ベースライン評価
+`returns`(RECAP のステップ)は不要。
 
-学習前の smolvla_libero を、LIBERO-10 の Task 0 で評価する（固定の初期状態 50 個から 1 回ずつ）。この成功率が、Step 4 の学習後と比べるベースラインになる（π₀.₅ 版の 48.8% にあたる）。
+### RL Token
 
 ```bash
-cd $ROOT/RLinf
-source .venv-smolvla/bin/activate
-bash evaluations/run_eval.sh libero libero_10_smolvla_eval \
-  rollout.model.model_path=$MODELS/smolvla_libero \
-  +env.eval.task_id_filter=[0] \
-  env.eval.total_num_envs=50
+bash scripts/repro/4_rltoken.sh
 ```
 
-- 1 回の推論で得た 50 ステップの行動のうち、先頭の `num_action_chunks`（既定 10）ステップを実行する。`env.eval.max_steps_per_rollout_epoch`（520）はこの値で割り切れる必要がある。
-- 結果はターミナルの `eval/success_once` で確認する。ログは `logs/<timestamp>-libero_10_smolvla_eval/`、動画はその下の `video/eval/` に保存される。
-- 成功率が極端に高い・低いと、アドバンテージによる成功/失敗の差がほとんど出ない。
-- GPU 1 枚（46GB）では `total_num_envs=50` で `CUDA error: out of memory`（50 環境ぶんの EGL レンダリングコンテキストで VRAM を使い切る）になった。`env.eval.total_num_envs=10 env.eval.max_steps_per_rollout_epoch=2600`（520 の 5 倍）にすると、10 並列 × 5 周で同じ 50 個の初期状態を 1 周ずつ評価でき、成功率も変わらない。
-- L40S 1 枚・上記の縮小設定での実測: `success_once=0.40`（20/50）。同条件で `lerobot/smolvla_libero_plus` を評価すると `success_once=0.96`（48/50）と高すぎたため、`smolvla_libero` を採用した（上の「RECAP を smolVLA で行う」を参照）。
+| ステップ | 内容 | 目安 |
+|---|---|---|
+| `features` | 凍結した smolVLA に動画フレームを通し、画像トークン(128 × 960)を保存 | 約 4 時間、約 100GB |
+| `token` | 小さな encoder-decoder で、トークンを 1 本のベクトル(RL token)に圧縮する学習(6,000 step) | 約 25 分 |
+| `actor_d` | 1 つ目の把持を対象に actor-critic を学習(500 エポック) | 約 4 時間 |
+| `actor_g` | 2 つ目の把持も対象にして、750 エポックまで追加学習 | 約 4 時間 |
+| `actor_h` | 2 つ目の把持専用の actor を 400 エポック学習(1 つ目は `actor_g` の actor を固定) | 約 5.5 時間 |
+| `eval_base` | actor を切って、同じコード経路でベースを評価 | 約 20 分 |
+| `eval` | 最良の構成(H)を評価 | 約 20 分 |
 
-### 5. rollout の収集
+把持(物を掴んで保持)している間かどうかは、グリッパの開き幅と指令から判定し、報酬は把持できたら +1。掴む場面だけ actor が行動し、それ以外は VLA の行動をそのまま実行する。学習が途中で落ちた場合は、同じステップを再実行すると、最後の checkpoint(50 エポックごと)から再開する。評価のシードは `EVAL_SEED=931000` のように変えられる。
 
-smolvla_libero 自身に Task 0 を動かさせ、成功と失敗が混ざった rollout を集める。RLinf の `CollectEpisode` ラッパー（`env.eval.data_collection`）を、`libero_10_smolvla_eval.yaml` と同じ評価の仕組みの上で使う設定 `libero_10_smolvla_collect.yaml` をパッチに含めている。
+### 結果の確認
 
-固定の初期状態 50 個を、`rollout_epoch` の回数だけ繰り返し回る。SmolVLA の行動生成は毎回ノイズから始まるので、同じ初期状態でも試行のたびに違う軌跡になり、成功と失敗の両方が集まる。
+- 成功率は、各 `eval` の最後に `eval/success_once` として表示される。
+- ログは `outputs/logs/`、checkpoint は `RLinf/logs/`(RECAP、STEAM)と `outputs/rlt/`(RL Token)。
+- 評価の動画は `RLinf/logs/<日時>-libero_10_smolvla*_eval/video/eval/`。
 
-- GPU 1 枚（46GB）では既定の `total_num_envs=50` は VRAM 不足になる（「4. ベースライン評価」と同じ理由）。`total_num_envs=10` にする場合、50 個を 1 周するのに 5 epoch かかるので、目安の周回数（82 周・2 周）は 5 倍にする。
+### 実験との違い
 
-```bash
-cd $ROOT/RLinf
-source .venv-smolvla/bin/activate
+スクリプトは、1 台の GPU で順に実行できるようにまとめたため、実験そのものとは次の点が違う。
 
-# train 用（目安 4,096 episodes）: total_num_envs=10 で 50 個を1周=5epoch なので 82*5=410 周。
-bash evaluations/run_eval.sh libero libero_10_smolvla_collect \
-  rollout.model.model_path=$MODELS/smolvla_libero \
-  env.eval.data_collection.save_dir=$ROOT/collected/libero10_task0_train \
-  env.eval.rollout_epoch=410 \
-  env.eval.total_num_envs=10
+- 収集: 実験は 3 台で分担した。スクリプトは 1 台で 12 回に分けて集めるので、データの中身は一致しない。
+- STEAM の critic: 実験は途中で再開しながら 2,000 step まで学習した。スクリプトは一度に学習する。
+- RL Token: 実験で H の 1 つ目の把持に使った actor(G)の checkpoint は削除済みで、スクリプトは `actor_d` から学習し直す。そのため、74% が同じように出るとは限らない。
+- 評価: 毎回、VLA のノイズが変わる(RECAP、STEAM)。同じモデルでも成功率は数 pt〜十数 pt ぶれる。
+- 実験で使った wandb への記録は省いた(TensorBoard のみ)。
 
-# eval 用（目安 64 episodes）: 同様に 2*5=10 周。
-bash evaluations/run_eval.sh libero libero_10_smolvla_collect \
-  rollout.model.model_path=$MODELS/smolvla_libero \
-  env.eval.data_collection.save_dir=$ROOT/collected/libero10_task0_eval \
-  env.eval.rollout_epoch=10 \
-  env.eval.total_num_envs=10
-```
+## うまくいかないとき
 
-集めたエピソードは、env worker のランクごとに `<save_dir>/rank_<r>/id_0/` へ LeRobot v3.0 形式（画像は PNG）で書かれる。これを LeRobot v2.1 形式（動画）の 1 つのデータセットに統合し、目安の件数に切り詰める。
+| 症状 | 対処 |
+|---|---|
+| GPU メモリ不足(OOM) | `MB_CRITIC` / `MB_POLICY`(micro batch)を下げる。RL Token は `TRAIN_ENVS=2` |
+| Ray が `low on memory` で停止 | メモリを使う他の処理を止める。RL Token は `TRAIN_ENVS=2` |
+| `eglQueryString` などの描画エラー | `libegl1`、`libopengl0` を入れる |
+| LIBERO が入力待ちで落ちる(`EOFError`) | `~/.libero/config.yaml` が必要(`0_setup.sh venvs` が作る) |
+| `Feature type 'List' not found` | v3.0 への変換は `scripts/convert_rlinf_to_lerobot_v30.sh`(`.venv-smolvla` 内で変換)を使う |
+| モデルが見つからない(オフライン) | スクリプトは `HF_HUB_OFFLINE=1` で動く。`0_setup.sh models` を先に実行する |
+| パッチを元に戻したい | `bash patches/apply_rlinf_patches.sh --revert` |
 
-```bash
-cd $ROOT
-pixi run -e lerobot-v21 python scripts/convert_rlinf_collected_to_v21.py \
-  --src $ROOT/collected/libero10_task0_train --dst $ROLLOUT --max-episodes 4096
-pixi run -e lerobot-v21 python scripts/convert_rlinf_collected_to_v21.py \
-  --src $ROOT/collected/libero10_task0_eval --dst $EVAL --max-episodes 64
-```
+## ディレクトリ構成
 
-`$ROLLOUT`（`$DATA/libero10_task0_train`）、`$EVAL`（`$DATA/libero10_task0_eval`）は、π₀.₅ 版の `libero10_task0_train` / `libero10_task0_eval` と同じ列（`image`、`wrist_image`、`state`、`actions`、`is_success`、`done`）を持つ。
+| 場所 | 内容 |
+|---|---|
+| `scripts/repro/` | この README の実行手順のスクリプト |
+| `patches/rlinf/` | RLinf への追加実装(smolVLA 対応、STEAM、RL Token など)。`RLinf/` は直接編集しない |
+| `results/` | 各実験の詳しい結果と考察 |
+| `docs/` | 論文の日本語訳、手順の詳細、作業記録 |
+| `scripts/`(`repro/` 以外) | 実験で実際に使ったスクリプト(記録。パスは実験環境のもの) |
 
-### 6. Step 1〜3（価値モデルとアドバンテージ）
+## 詳しい資料
 
-π₀.₅ 版の「4. パイプライン」の Step 1〜3 を、上で集めた `$SFT`・`$ROLLOUT`・`$EVAL` に対して実行する（RLinf openpi 環境。`--model openpi --env libero` でよく、`maniskill_libero` の ManiSkill/SAPIEN 一式は Step 1〜3 では不要）。
-
-```bash
-export ADV_TAG=fail300_N10_q30
-```
-
-Step 3 で各データセットの `meta/advantages_fail300_N10_q30.parquet` ができる。
-
-`run_compute_returns.sh` / `run_compute_advantages.sh` は内部で `eval $CMD` を使っており、`data.train_data_paths=[{dataset_path:...,type:sft}]` のような Hydra のリスト・オブジェクト形式のオーバーライドを渡すと、`eval` がコマンド文字列を再解釈する際に bash のブレース展開（`{a,b}` → `a b`）でカンマの位置ごとに分割されてしまい、`data.train_data_paths` の一部しか反映されない（Hydra 側のエラーメッセージに 4 通りの分割結果が出るので気づきやすい）。この形式のオーバーライドを使うときは、シェルスクリプトを介さず `compute_returns.py` / `compute_advantages.py` を直接呼ぶ（`REPO_PATH`・`OFFLINE_RL_CONFIG`・`PYTHONPATH` は各シェルスクリプトの中身を参照して自分で export する）。
-
-### 7. データを LeRobot v3.0 に変換
-
-Step 4 のデータローダは LeRobot 0.6 系（v3.0 形式）で読むので、sft と rollout（train）の v3.0 コピーを作る。元のデータ（Step 1〜3 で使う v2 形式）は変更しない。
-
-```bash
-cd $ROOT
-bash scripts/convert_rlinf_to_lerobot_v30.sh $SFT $DATA/v30/libero10_task0_sft
-bash scripts/convert_rlinf_to_lerobot_v30.sh $ROLLOUT $DATA/v30/libero10_task0_train
-```
-
-`scripts/convert_rlinf_to_lerobot_v30.sh` は次の順に処理する。
-
-1. 元データをコピーする（`data/` と `videos/` はハードリンク、`meta/` は実体をコピー）。
-2. v2.0 の場合（π₀.₅ 版のデータセットや、上で収集・統合した rollout が該当）は、LeRobot 0.3.3 の関数で v2.1 にする（`scripts/convert_rlinf_v20_to_v21.py`）。v2.0 から v2.1 への変換ツールは現在の LeRobot に含まれておらず、LeRobot 0.3.3 のものは Hub へ push する前提なので、同じ処理をローカル向けにしたもの。RLinf のデータにある文字列の `prompt` 列は統計の対象から外す。
-3. LeRobot の変換ツール `lerobot.scripts.convert_dataset_v21_to_v30` を、`.venv-smolvla`（Step 4 の学習環境そのもの）の中で実行して v3.0 にする。`lerobot` の `dataset` extra（`training`/`smolvla` extra からも間接的に要求される）は `datasets>=4.8` を要求し、これが書き込む parquet のメタデータは `"List"` という新しい feature 型タグを使う。`.venv-smolvla` は同じ `lerobot==0.6.1` だが `datasets==3.6.0`（`"List"`型を知らない）のため、別 pixi 環境で変換すると Step 4 のデータローダが `ValueError: Feature type 'List' not found` で落ちる。書き込みと読み込みを同一環境にすることで回避する。
-
-エピソード番号とフレーム番号は変わらないので、元データの `meta/advantages_*.parquet` をそのまま使える。
-
-### 8. Step 4: アドバンテージ条件付き SFT
-
-`RLinf/examples/sft/run_vla_sft.sh` は Hydra の上書き引数を受け付けないので、同じ処理で引数を渡せる `scripts/run_rlinf_vla_sft.sh` を使う。
-
-```bash
-cd $ROOT
-source RLinf/.venv-smolvla/bin/activate
-bash scripts/run_rlinf_vla_sft.sh libero10_task0_recap_smolvla \
-  "data.train_data_paths=[{dataset_path:$DATA/v30/libero10_task0_sft,advantages_path:$SFT/meta/advantages_$ADV_TAG.parquet,weight:1.0},{dataset_path:$DATA/v30/libero10_task0_train,advantages_path:$ROLLOUT/meta/advantages_$ADV_TAG.parquet,weight:1.0}]" \
-  actor.model.model_path=$MODELS/smolvla_libero \
-  actor.fsdp_config.use_orig_params=true actor.model.precision=fp32
-```
-
-- 主な設定（`libero10_task0_recap_smolvla.yaml`）: 30,000 ステップ、global batch 256（micro batch 32）、lr 1e-5（cosine、warmup 1,000）、float32、`unconditional_prob: 0.1`、`balance_dataset_weights`（**smolVLA 用ローダでは RLinf 本体と意味が逆**。`false` = 各フレームが同じ確率で選ばれ、sft : rollout はフレーム数の比になる。これが RLinf 公式の既定（`ReCapMixtureDataset` の `balance=true`）と同じ挙動で、元論文も全データを一様に扱う。`true` = データセットごとに `weight` で選ばれ、件数によらず sft と rollout が 1:1 になる）。**このプロジェクトでは `false` を使う**。
-- sft（20fps）と rollout（10fps）は fps が違うが、どちらも 1 行が 1 制御ステップなので、行動チャンクはどちらも続く 50 行になる。
-- 正規化の統計は smolvla_libero のものをそのまま使う。
-- チェックポイントは 3,000 ステップごとに `RLinf/logs/<timestamp>-libero10_task0_recap_smolvla/smolvla_recap_sft/checkpoints/global_step_<N>/actor/model_state_dict/full_weights.pt` に保存される。
-- `actor.fsdp_config.use_orig_params=true actor.model.precision=fp32` は必須のオーバーライド。デフォルト設定（`use_orig_params: false`、精度は混在）のままだと、smolVLA モデル内で dtype（fp32/bf16）や `requires_grad`（凍結パラメータあり）が混在しているため、FSDP の `FlatParamHandle` が `ValueError: Must flatten tensors with uniform dtype` または `... uniform requires_grad` で落ちる。`use_orig_params=true` だけ、`precision=fp32` だけではどちらも直らず、両方の組み合わせで初めて 5 ステップの学習・チェックポイント保存まで通ることを確認した。
-
-### 9. 評価
-
-学習した重みを読み込み、プロンプトに `"\nAdvantage: positive"` を付けて評価する（`advantage_prompt=true`）。
-
-```bash
-cd $ROOT/RLinf
-source .venv-smolvla/bin/activate
-bash evaluations/run_eval.sh libero libero_10_smolvla_eval \
-  rollout.model.model_path=$MODELS/smolvla_libero \
-  runner.ckpt_path=$ROOT/RLinf/logs/<timestamp>-libero10_task0_recap_smolvla/smolvla_recap_sft/checkpoints/global_step_<N>/actor/model_state_dict/full_weights.pt \
-  rollout.model.smolvla.advantage_prompt=true \
-  +env.eval.task_id_filter=[0] \
-  env.eval.total_num_envs=50
-```
-
-`eval/success_once` を 4 のベースラインと比べる。
-
-### GPU 環境で最初に確認すること
-
-まだ確認していないこと:
-- **フルスケールでの Step 1〜4・評価**。以下で確認したのは eval サブセット（64 episodes）を使った小規模な実行であり、`libero10_task0_train`（目安 4,096 episodes）を使った本番規模の実行と、その結果としての `eval/success_once` の向上（RECAP のアドバンテージ学習に効果があること）はまだ確認していない。
-- rollout 収集データ（`collected/`）の生 v3.0 形式から v2.1 への変換を、目安の 4,096 episodes 規模でエラーなく完走できること（下記の OOM 修正後、900 episodes 強までは安定してメモリが増えないことを確認済みだが、最後まで通す確認はまだ）。
-
-確認済みのこと:
-- パッチの適用・解除。
-- π₀.₅ 版データセット（eval・sft サブセット）の v2 → v3.0 変換。元データが変更されないことを含む。
-- `rlinf/data/storage/lerobot/writer.py` の修正込みで、`LeRobotDatasetWriter` が LeRobot 0.6 系（v3.0）でエピソードを書き出し、`finalize()` 後に読めること。
-- `scripts/convert_rlinf_collected_to_v21.py` が、上記の書き出しを模した複数ランク・複数エピソードのデータを 1 つの v2.1 データセットに統合し、v3.0 へ変換できること。あわせて、この変換スクリプトには重大なメモリバグが 2 つあった: (1) `iter_episodes` が shard 全体（最大 20GB）を 1 つの `pd.concat` に読み込んでいた、(2) `ProcessPoolExecutor.map()` がジョブをバックプレッシャーなく全件即座に submit するため、shard 内の全エピソードの生画像バイト列がキューに乗っていた。どちらも、実データでの本番規模変換（train split, 3200+ episodes）中に host memory の OOM kill（cgroup `memory.oom_control`）としてクラッシュする形で発覚した。1 ファイル = 1 エピソードであることを確認した上での逐次読み込みと、固定サイズ window での bounded pipeline に修正済み（詳細は該当コミットを参照）。
-- 変換後のデータに対する Step 4 のデータローダ（行動チャンクと state が元データと一致し、正のフレームの 90% に `Advantage: positive` が付くこと）。
-- RLinf SmolVLA 環境（`--python 3.12.11` が必要、pi0_fast 用の環境は transformers 5.5.4 に固定）で SmolVLA が読み込めること。GPU・uv・LIBERO 初期化まわりで詰まった箇所は「2. 環境構築」に追記した。
-- ベースライン評価(LIBERO-10 Task 0、固定初期状態 50 個、L40S 1 枚): `lerobot/smolvla_libero_plus` は `success_once=0.96`(48/50)と高すぎたため、`lerobot/smolvla_libero` に切り替えたところ `success_once=0.40`(20/50)と、RECAP のアドバンテージ信号(成功/失敗の差)が出やすい範囲になることを確認した。以降の手順(rollout 収集〜Step 4 学習・評価)はすべて `smolvla_libero` を前提にしている。
-- `libero_10_smolvla_collect.yaml` での rollout 収集(L40S 1 枚、`total_num_envs=10`)が、クラッシュせず、試行したエピソードが漏れなく書き出されること。RLinf 本体の 4 つのバグ(`patches/rlinf/smolvla-collect-eval-pool.patch` を参照)を踏んでおり、パッチなしでは `rollout_epoch` を増やすと必ず途中でクラッシュし、`close()` 追加だけの状態では `finalize_interval`(既定 100 件)の境界とちょうど重なる周回数で別のクラッシュが起きた。`total_num_envs=10, rollout_epoch=10`(100 エピソード試行、`finalize_interval` の境界そのもの)でのテストでは、全 4 バグ修正後に 100/100 件（100%）が書き出されることを確認した。
-- **Step 1（return 計算）**: 実際に収集した eval・sft サブセットに対して実行し、`meta/returns_fail300.parquet` が生成されること（RLinf openpi 環境は `--model openpi --env libero` で十分。LIBERO シミュレータのアセットは Step 1〜3 では不要）。
-- **Step 2（価値モデル学習）**: SigLIP2 + Gemma3 + Critic Expert の学習ループが実際に 5 ステップ完走し（loss・grad_norm・value_spearman が各ステップで変化）、eval 側のメトリクスも出て、`checkpoints/global_step_<N>/actor/model_state_dict/full_weights.pt`（1.7GB）が保存されること。デフォルトの `actor.micro_batch_size: 32` は L40S 1 枚（46GB）だと CUDA OOM になるため、小規模確認では `micro_batch_size`/`global_batch_size` を 4 程度まで下げる必要がある。
-- **Step 3（アドバンテージ計算）**: Step 2 のチェックポイントを使い、33,280 サンプルに対して実際に GPU 推論（バッチ推論、GPU 使用率 100%）を実行し、`positive_quantile=0.3` の閾値通り正確に 30.0%（9,984/33,280）が正のアドバンテージとしてラベル付けされ、`meta/advantages_fail300_N10_q30.parquet` が保存されること。
-- **Step 4（アドバンテージ条件付き SFT）**: Step 3 で計算した本物のアドバンテージ（positive 30.0% と、smolVLA 側のデータローダのログでも一致）を使い、学習ループが実際に 5 ステップ完走し（loss・grad_norm が変化）、チェックポイントが保存されること。デフォルト設定（`actor.fsdp_config.use_orig_params: False`）では FSDP が dtype/`requires_grad` の不一致で必ず落ちるため、上の「8. Step 4」に書いた `use_orig_params=true` + `precision=fp32` の修正が必須（`libero10_task0_recap_smolvla.yaml` のデフォルト値として反映済み）。
+| 内容 | 資料 |
+|---|---|
+| 発表スライド | [docs/RECAP_STEAM_RLToken.pptx](docs/RECAP_STEAM_RLToken.pptx) |
+| RECAP の全実験 | [results/recap_smolvla_libero10_task0.md](results/recap_smolvla_libero10_task0.md) |
+| STEAM の全実験 | [results/steam_smolvla_libero10_task0.md](results/steam_smolvla_libero10_task0.md) |
+| RL Token の全実験 | [results/rlt_libero10_task0_experiments.md](results/rlt_libero10_task0_experiments.md) |
+| π₀.₅ 版の RECAP の手順、各手順の補足 | [docs/reproduction_details.md](docs/reproduction_details.md) |
+| 論文の日本語訳 | [RECAP(π*0.6)](docs/pi06_RECAP_ja.md) / [STEAM](docs/steam_paper_ja.md) / [RL Token](docs/rlt_online_rl_ja.md) |

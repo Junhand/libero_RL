@@ -1,8 +1,8 @@
 """Stage 1: train the RL-token encoder-decoder (VLA frozen) on cached image-token features; probe z_rl."""
 import sys, glob, os, time, json, numpy as np, pandas as pd, torch
-sys.path.insert(0, "/workspace/libero_RL/RLinf")
+ROOT=os.environ.get("ROOT","/workspace/libero_RL"); sys.path.insert(0, f"{ROOT}/RLinf")
 from rlinf.models.embodiment.modules.rlt_token_transformer import RLTTokenTransformer
-F="/workspace/libero_RL/tmp/rlt_stage1/feats"; STEPS=int(os.environ.get("STEPS",3000)); BS=64; DEMO_FRAC=float(os.environ.get("DEMO_FRAC",0.1))
+F=os.environ.get("FEATS",f"{ROOT}/tmp/rlt_stage1/feats"); STEPS=int(os.environ.get("STEPS",3000)); BS=64; DEMO_FRAC=float(os.environ.get("DEMO_FRAC",0.1))
 done=sorted(os.path.basename(p)[:-5] for p in glob.glob(f"{F}/*.done"))
 tr=[t for t in done if not t.startswith("eval_")]; VALS=[t for t in done if t.startswith("eval_")]; assert tr and VALS, done
 print("train sets:",tr,"| val (eval_v2):",VALS,flush=True)
