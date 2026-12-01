@@ -15,12 +15,12 @@
 
 | モデル | 手法 | 成功率 | ベース比 |
 |---|---|---:|---:|
-| π₀.₅ | SFT(few-shot) | 48.8% | — |
-| π₀.₅ | RECAP(1 iteration) | 66.5% | +17.7 pt |
-| smolVLA | ベース(追加の学習なし) | 40.0% | — |
-| smolVLA | RECAP(最良) | 50.0% | +10.0 pt |
-| smolVLA | STEAM(最良) | 52.0% | +12.0 pt |
-| smolVLA | **RL Token(最良)** | **74.0%** | **+34.0 pt** |
+| π₀.₅ | SFT | 48.8% | — |
+| π₀.₅ | RECAP | 66.5% | +17.7 pt |
+| smolVLA | ベース | 40.0% | — |
+| smolVLA | RECAP | 50.0% | +10.0 pt |
+| smolVLA | STEAM | 52.0% | +12.0 pt |
+| smolVLA | **RL Token** | **74.0%** | **+34.0 pt** |
 
 - π₀.₅ の 2 行は [RLinf のチュートリアル](https://rlinf.readthedocs.io/en/latest/rst_source/examples/embodied/recap.html)の記載値(このリポジトリでは再現していない)。
 - smolVLA は、各 50 エピソード。RECAP・STEAM は計算コストが大きいため、方策の学習は途中の checkpoint(目標 30,000 step に対し、2,000 step 前後)。
